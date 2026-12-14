@@ -1,0 +1,15 @@
+# Maven build output
+target/
+
+# IDE metadata
+.vscode/
+.idea/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Secrets and local environment
+.env
+*.token
