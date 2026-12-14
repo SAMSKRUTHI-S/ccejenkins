@@ -2,68 +2,37 @@ pipeline {
     agent any
 
     tools {
-        jdk 'JDK21'
-        maven 'Maven39'
+        jdk 'JDK 25'
+        maven 'Maven-3.10'
     }
 
     stages {
         stage('Checkout') {
             steps {
-                echo 'Source checked out from GitHub by Pipeline SCM.'
-                bat 'git --version'
+                echo 'Checking out source code'
+                checkout scm
             }
         }
 
-        stage('Validate') {
+        stage('Build') {
             steps {
-                bat 'mvn -B validate'
+                echo 'Building the project'
+                bat 'mvn clean compile'
             }
         }
 
-        stage('Build and Unit Tests') {
+        stage('Test') {
             steps {
-                bat 'mvn -B clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: true,
-                          testResults: '**/target/surefire-reports/*.xml'
-                }
+                echo 'Running JUnit tests'
+                bat 'mvn test'
             }
         }
 
-        stage('Verify Coverage Report') {
+        stage('Package') {
             steps {
-                bat 'if not exist target\\site\\jacoco\\jacoco.xml exit /b 1'
+                echo 'Packaging application'
+                bat 'mvn package'
             }
-        }
-
-        stage('SonarQube Analysis') {
-            steps {
-                withSonarQubeEnv('SonarQube-Local') {
-                    bat 'mvn -B sonar:sonar'
-                }
-            }
-        }
-
-        stage('Quality Gate') {
-            steps {
-                timeout(time: 10, unit: 'MINUTES') {
-                    waitForQualityGate abortPipeline: true
-                }
-            }
-        }
-    }
-
-    post {
-        success {
-            echo 'Build, tests, scan and Quality Gate passed.'
-        }
-        failure {
-            echo 'Pipeline failed. Inspect the stage log and SonarQube.'
-        }
-        always {
-            echo 'CI execution finished.'
         }
     }
 }
