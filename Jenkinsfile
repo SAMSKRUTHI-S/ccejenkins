@@ -53,8 +53,10 @@ pipeline {
                         string(credentialsId: 'sonar-token',
                                variable: 'SONAR_TOKEN')
                     ]) {
+
+                        // Read SonarScanner task information
                         def report = readFile(
-                            '.scannerwork/report-task.txt'
+                            'target/sonar/report-task.txt'
                         )
 
                         def taskUrl = report.readLines()
@@ -65,22 +67,48 @@ pipeline {
                             error 'SonarQube CE task URL not found'
                         }
 
-                        def taskId = taskUrl.split('id=')[-1]
-                        def task
+                        // PowerShell script to parse Compute Engine JSON
+                        writeFile file: 'parse-ce-task.ps1', text: '''
+$task = (Get-Content -Raw -Path 'ce-task.json' | ConvertFrom-Json).task
 
+if ($null -eq $task) {
+    throw "Compute Engine task information not found"
+}
+
+$task.status | Set-Content -NoNewline -Path 'ce-status.txt'
+
+if ($task.analysisId) {
+    $task.analysisId | Set-Content -NoNewline -Path 'analysis-id.txt'
+}
+'''
+
+                        // PowerShell script to parse Quality Gate JSON
+                        writeFile file: 'parse-quality-gate.ps1', text: '''
+$gateStatus = (Get-Content -Raw -Path 'quality-gate.json' | ConvertFrom-Json).projectStatus.status
+
+if (-not $gateStatus) {
+    throw "Quality Gate status not found"
+}
+
+$gateStatus | Set-Content -NoNewline -Path 'gate-status.txt'
+'''
+
+                        def analysisId = null
+
+                        // Poll SonarQube until analysis is complete
                         for (int i = 0; i < 60; i++) {
+
                             bat """
                             curl.exe -sS --fail -u "%SONAR_TOKEN%:" "${taskUrl}" -o ce-task.json
+                            powershell.exe -NoProfile -ExecutionPolicy Bypass -File parse-ce-task.ps1
                             """
 
-                            task = new groovy.json.JsonSlurperClassic()
-                                .parseText(readFile('ce-task.json'))
-
-                            def status = task.task.status
+                            def status = readFile('ce-status.txt').trim()
 
                             echo "SonarQube analysis status: ${status}"
 
                             if (status == 'SUCCESS') {
+                                analysisId = readFile('analysis-id.txt').trim()
                                 break
                             }
 
@@ -95,20 +123,18 @@ pipeline {
                             sleep time: 10, unit: 'SECONDS'
                         }
 
-                        def analysisId = task.task.analysisId
-
                         if (!analysisId) {
                             error 'SonarQube analysis ID not found'
                         }
 
+                        // Fetch Quality Gate result
                         bat """
                         curl.exe -sS --fail -u "%SONAR_TOKEN%:" "${SONAR_HOST_URL}/api/qualitygates/project_status?analysisId=${analysisId}" -o quality-gate.json
+
+                        powershell.exe -NoProfile -ExecutionPolicy Bypass -File parse-quality-gate.ps1
                         """
 
-                        def gate = new groovy.json.JsonSlurperClassic()
-                            .parseText(readFile('quality-gate.json'))
-
-                        def gateStatus = gate.projectStatus.status
+                        def gateStatus = readFile('gate-status.txt').trim()
 
                         echo "Quality Gate result: ${gateStatus}"
 
